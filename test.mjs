@@ -96,6 +96,39 @@ test('Saisonsumme ohne Datum', () => {
   eq(M.putTotal(old, 2026, M.daysUntil(old, 2026, now), now), old);
 });
 
+const activity = (activityId, day, typeKey, more) => ({ activityId, activityName: 'Ötztal', startTimeLocal: `${day} 08:15:00`, activityType: { typeId: 1, typeKey }, distance: 10504, duration: 16230, elevationGain: 1060.4, locationName: 'Kleinwalsertal', neu: {}, ...more });
+const XC = 'cross_country_skiing_ws', SKI = 'resort_skiing_snowboarding_ws';
+const fromGarmin = list => M.parseGarmin('skibuch-garmin:' + JSON.stringify(list));
+
+test('Garmin: nur zwei Arten automatisch', () => {
+  const list = fromGarmin([activity(5, '2026-12-28', 'backcountry_skiing_snowboarding_ws'), activity(4, '2026-12-28', 'running'), activity(3, '2026-12-27', SKI), activity(2, '2026-12-27', SKI), activity(1, '2026-12-26', XC)]);
+  const b = M.importGarmin({ ...base, tourSkiId: 't' }, list), [t, a] = b.entries;
+  eq(b.entries.map(e => e.kind), ['TOUR', 'ALPIN']);
+  eq([t.skiId, t.place, t.region, t.ascent, t.minutes, t.km], ['t', 'Ötztal', 'Kleinwalsertal', 1060, 271, 10.5]);
+  eq(a, M.newEntry({ id: a.id, date: '2026-12-27', garminId: a.garminId }));
+  const bare = M.garminEntry(base, fromGarmin([activity(9, '2026-12-01', XC, { activityName: null, distance: null, duration: null, elevationGain: null, locationName: null })])[0], 'TOUR');
+  eq([bare.place, bare.region, bare.ascent, bare.minutes, bare.km], ['Skitour', '', null, null, null]);
+});
+
+test('Garmin: nichts doppelt', () => {
+  const list = fromGarmin([activity(1, '2026-12-21', XC), activity(2, '2026-12-26', XC), activity(3, '2026-12-26', XC)]);
+  const mine = entry({ id: 'm', date: '2026-12-21', kind: 'TOUR', place: 'Hammerspitze' });
+  const b = M.importGarmin({ ...M.EMPTY, entries: [mine] }, list);
+  eq([b.entries.length, b.entries[0], M.season(b, 2026).days], [3, mine, 2]);
+  eq(M.importGarmin(b, list), b); eq(M.parse(M.toJson(b)), b);
+  const deleted = { ...b, entries: [mine] };
+  eq(M.importGarmin(deleted, list), deleted); eq(M.entryFor(deleted, list[1]), undefined);
+});
+
+test('Garmin: Zwischenablage lesen', () => {
+  const two = [activity(1, '2026-12-21', XC), activity(2, '2026-12-22', SKI)];
+  eq(fromGarmin(two).length, 2); assert.throws(() => M.parseGarmin('skibuch-garmin:'), /nichts geliefert/); eq(fromGarmin([]), []);
+  eq(M.parseGarmin('skibuch-garmin:' + two.map(a => JSON.stringify(a)).join('\n')).length, 2);
+  eq(M.parseGarmin('skibuch-garmin:' + JSON.stringify(two[0], null, 2)).length, 1);
+  assert.throws(() => M.parseGarmin('Einkaufsliste'), /keine Garmin-Daten/);
+  for (const bad of ['{"error":"unauthorized"}', '<html>403</html>', '[{"foo":1}]', '[null]', '"x"']) assert.throws(() => M.parseGarmin('skibuch-garmin:' + bad), /abgelehnt/, bad);
+});
+
 test('Echte Startdaten vom Mac, falls vorhanden', { skip: !fs.existsSync('../Skibuch-Startdaten.json') }, () => {
   const b = M.parse(fs.readFileSync('../Skibuch-Startdaten.json', 'utf8'));
   eq(M.merge(M.EMPTY, b).entries.length, b.entries.length);

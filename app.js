@@ -89,8 +89,7 @@ function load() {
 }
 
 /** Speichert zuerst und zeigt erst dann den neuen Stand. */
-function update(next, text) {
-  const old = book;
+function update(next, text, undo = book) {
   try {
     localStorage.setItem(KEY, M.toJson(next));
   } catch {
@@ -102,7 +101,7 @@ function update(next, text) {
   if (!store.get('since')) store.set('since', M.today());
   navigator.storage?.persist?.();
   render();
-  toast(text, text && (() => update(old)));
+  toast(text, text && (() => update(undo)));
   return true;
 }
 
@@ -180,6 +179,7 @@ function pageContent(page, el) {
   else if (type === 'ski' && ski) skiDetail(el, ski);
   else if (type === 'skiedit' && (ski || id === 'new')) skiForm(el, ski);
   else if (type === 'totals') totalsForm(el);
+  else if (type === 'garmin') garminPage(el);
   else return false;
   return true;
 }
@@ -194,7 +194,7 @@ function render() {
   scrolls[tab] = screen.scrollTop;
   draw();
   // Die Skiseite zeigt gespeicherte Daten und zieht mit; Formulare behalten ihre Eingaben.
-  for (const { page, el } of mounted) if (page.startsWith('ski/')) { const at = el.scrollTop; pageContent(page, el); el.scrollTop = at; }
+  for (const { page, el } of mounted) if (/^(ski|garmin)\//.test(page)) { const at = el.scrollTop; pageContent(page, el); el.scrollTop = at; }
 }
 function draw() {
   screen.className = 'screen' + (tab === 'season' ? ' season' : '');
@@ -229,6 +229,9 @@ function drawTabs() {
 
 const isApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+
+/** Kurzbefehle gibt es auf iPhone, iPad und Mac. */
+const hasShortcuts = isApple || /Macintosh/.test(navigator.userAgent);
 
 /** Höchstens ein Hinweis: erst die Einrichtung, dann ab und zu ein Backup. */
 function hint() {
@@ -287,7 +290,7 @@ function menu() {
     return [
       muted('Darstellung'), setting(['Auto', 'Hell', 'Dunkel'], ['auto', 'light', 'dark'], 'look', applyLook),
       muted('Plus-Button'), setting(['In der Leiste', 'Darüber'], ['in', 'above'], 'plus', drawTabs),
-      entry('Frühere Saisons eintragen', () => open('totals/')), entry('Backup exportieren', exportBackup), entry('Backup importieren', importBackup),
+      entry('Frühere Saisons eintragen', () => open('totals/')), hasShortcuts && entry('Garmin (Test)', () => open('garmin/')), entry('Backup exportieren', exportBackup), entry('Backup importieren', importBackup),
       muted('Alle Daten liegen nur auf diesem Gerät.'),
     ];
   });
@@ -652,6 +655,74 @@ function skiForm(el, old) {
     check();
   };
   draw();
+}
+
+// ---- Garmin ----
+
+let garmin = { list: null, more: 0, error: '', paste: false }; // more: ab welcher Aktivität die nächste Seite beginnt
+
+/** Startet den Kurzbefehl. Er bekommt nur Zeitraum und Seite, den Schlüssel kennt allein er. */
+function askGarmin(start = 0) {
+  const synced = store.get('garmin-synced');
+  const since = synced ? M.addDays(synced, -14) : `${M.seasonOf(M.today())}-09-01`; // zwei Wochen Überlappung für spät übertragene Aktivitäten
+  store.set('garmin-waiting', { start });
+  garmin = { ...garmin, error: '', paste: false };
+  render();
+  location.href = `shortcuts://run-shortcut?name=${encodeURIComponent('Skibuch Garmin')}&input=text&text=${encodeURIComponent(`&startDate=${since}&start=${start}`)}`;
+}
+
+async function readGarmin() {
+  let text;
+  try { text = await navigator.clipboard.readText(); } catch { garmin.paste = true; return render(); }
+  takeGarmin(text);
+}
+
+function takeGarmin(text) {
+  const { start } = store.get('garmin-waiting', { start: 0 });
+  let list;
+  try { list = M.parseGarmin(text); } catch (e) { garmin.error = e.message; return render(); }
+  garmin = { list: start ? [...garmin.list ?? [], ...list] : list, more: list.length === M.GARMIN_PAGE ? start + M.GARMIN_PAGE : 0, error: '', paste: false };
+  const next = M.importGarmin(book, list), added = next.entries.length - book.entries.length;
+  // Rückgängig entfernt die Einträge, merkt sich die Aktivitäten aber, sonst kämen sie beim nächsten Abgleich wieder.
+  if (next !== book && !update(next, added ? `${added === 1 ? '1 Eintrag' : `${added} Einträge`} von Garmin` : null, { ...book, garminSeen: next.garminSeen })) return;
+  if (!added) toast('Nichts Neues bei Garmin');
+  store.set('garmin-waiting', null);
+  // Erst wenn alles da ist, darf der nächste Abgleich später beginnen.
+  if (!garmin.more) store.set('garmin-synced', M.today());
+  navigator.clipboard?.writeText('').catch(() => {});
+  render();
+}
+
+function garminPage(el) {
+  const synced = store.get('garmin-synced'), waiting = store.get('garmin-waiting');
+  const link = (text, href) => h('a', { class: 'pill', href, target: '_blank', rel: 'noopener' }, text);
+  const skis = book.skis.filter(s => !s.archived);
+  const setup = h('details', { class: 'card pad setup', open: !synced && !waiting }, h('summary', {}, 'Einmalig einrichten'),
+    h('p', { class: 'm' }, '1. Erstelle bei Garmin Connect einen Personal API Key, am besten für ein Jahr, und kopiere ihn.'), link('Garmin Connect öffnen', 'https://connect.garmin.com/app/settings/personalApiToken'),
+    h('p', { class: 'm' }, '2. Lade den Kurzbefehl. Beim Hinzufügen fragt er nach dem Schlüssel, dort fügst du ihn ein. Der Name muss „Skibuch Garmin“ bleiben.'), link('Kurzbefehl laden', 'Skibuch%20Garmin.shortcut'),
+    h('p', { class: 'm' }, 'Der Schlüssel bleibt in deinem Kurzbefehl und geht nur an Garmin. Ist er abgelaufen, lade den Kurzbefehl mit einem neuen Schlüssel noch einmal.'));
+  sheet(el, 'Garmin', null,
+    h('div', { class: 'card pad steps' },
+      waiting ? [pill('Übernehmen', readGarmin), muted('Der Kurzbefehl holt deine Aktivitäten. Komm danach hierher zurück, tippe auf „Übernehmen“ und dann auf „Einsetzen“.'), textButton('Noch einmal holen', () => askGarmin(waiting.start))]
+        : [pill('Von Garmin holen', () => askGarmin()), muted('Skilanglauf klassisch wird zur Tour, Ski zum Alpintag.' + (synced ? ` Zuletzt am ${full(synced)}.` : ''))],
+      garmin.error && h('p', { class: 'm err', role: 'alert' }, garmin.error),
+      garmin.paste && h('textarea', { 'aria-label': 'Garmin-Daten einfügen', class: 'paste', rows: 2, placeholder: 'Hier lange drücken und einsetzen', oninput: e => takeGarmin(e.target.value) })),
+    garmin.more > 0 && !waiting && pill('Ältere Aktivitäten holen', () => askGarmin(garmin.more)),
+    setup,
+    skis.length > 0 && card(h('div', { class: 'chips' }, 'Standard-Tourenski', h('div', {}, skis.map(s => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(s.id === book.tourSkiId),
+      onclick: () => update({ ...book, tourSkiId: s.id === book.tourSkiId ? null : s.id }) }, h('span', tone(s.color), s.name)))))),
+    garmin.list?.length > 0 && h('div', {}, h('h2', { class: 'section' }, 'Von Hand hinzufügen'), card(garmin.list.map(a => {
+      const known = !!M.entryFor(book, a);
+      return h('button', { type: 'button', class: 'item', disabled: known, onclick: () => addGarmin(a) },
+        h('div', { class: 'grow' }, a.name || M.garminLabel(a), muted(`${full(a.date)} · ${M.garminLabel(a)}`)), icon(known ? 'check' : 'add'), h('span', { class: 'sr' }, known ? 'Schon im Skibuch' : 'Hinzufügen'));
+    }))));
+}
+
+function addGarmin(a) {
+  const add = (kind, text) => () => { document.querySelector('dialog').close(); update({ ...book, entries: [...book.entries, M.garminEntry(book, a, kind)], garminSeen: [...new Set([...book.garminSeen, a.id])] }, text); };
+  dialog('', 'Aktivität hinzufügen', close => [h('h2', {}, a.name || M.garminLabel(a)),
+    h('p', { class: 'm' }, `${full(a.date)} · ${M.garminLabel(a)}\n\nAls Tour werden Höhenmeter, Strecke und Dauer übernommen, als Alpintag nur das Datum.`),
+    pill('Als Skitour', add('TOUR', 'Tour hinzugefügt')), pill('Als Alpintag', add('ALPIN', 'Alpintag hinzugefügt')), textButton('Abbrechen', close)]);
 }
 
 // ---- Statistik ----

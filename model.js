@@ -200,3 +200,63 @@ export function parse(text) {
   if (!unique(book.carries, 'startYear')) fail('Doppelte Saison');
   return book;
 }
+
+// ---- Garmin ----
+// Die Daten holt ein Kurzbefehl auf dem iPhone, weil Garmin keine Abfragen von Webseiten zulässt.
+
+export const GARMIN_PAGE = 45; // mehr liefert Garmin nicht auf einmal
+const GARMIN_MARK = 'skibuch-garmin:';
+
+const garminType = a => (a.type ?? '').replace(/_ws$/, '');
+/** Nur diese zwei Arten kommen von selbst ins Skibuch: Skilanglauf klassisch als Tour, Ski als Alpintag. */
+export const autoKind = a => ({ cross_country_skiing: 'TOUR', resort_skiing_snowboarding: 'ALPIN', resort_skiing: 'ALPIN' })[garminType(a)] ?? null;
+export function garminLabel(a) {
+  const type = garminType(a);
+  return {
+    cross_country_skiing: 'Skilanglauf klassisch', skate_skiing: 'Skilanglauf Skating', resort_skiing_snowboarding: 'Ski', resort_skiing: 'Ski',
+    backcountry_skiing_snowboarding: 'Skitour', backcountry_skiing: 'Skitour', running: 'Laufen', cycling: 'Radfahren', hiking: 'Wandern', walking: 'Gehen',
+  }[type] ?? (type.charAt(0).toUpperCase() + type.slice(1).replaceAll('_', ' '));
+}
+
+/** Liest, was der Kurzbefehl in die Zwischenablage gelegt hat; der Fehlertext ist für den Nutzer. */
+export function parseGarmin(text) {
+  const at = text.indexOf(GARMIN_MARK);
+  if (at < 0) throw new Error('In der Zwischenablage liegen keine Garmin-Daten. Tippe zuerst auf „Von Garmin holen“.');
+  const body = text.slice(at + GARMIN_MARK.length).trim();
+  // Leer kann beides heißen: keine Aktivität oder abgelehnt. Der Kurzbefehl erfährt den Grund nicht.
+  if (!body) throw new Error('Garmin hat nichts geliefert. Entweder gibt es im Zeitraum keine Aktivität, oder der Schlüssel ist abgelaufen.');
+  let raw;
+  for (const attempt of [body, `[${body.replace(/\}\s*\n\s*\{/g, '},{')}]`]) { // Kurzbefehle geben Listen auch zeilenweise aus
+    try { raw = JSON.parse(attempt); break; } catch { /* nächster Versuch */ }
+  }
+  const list = Array.isArray(raw) ? raw : raw?.activityId ? [raw] : null;
+  if (!list || list.some(a => !Number.isSafeInteger(a?.activityId))) throw new Error('Garmin hat die Abfrage abgelehnt. Meist ist der Schlüssel falsch oder abgelaufen.');
+  const text0 = v => typeof v === 'string' ? v.trim() : '', num = v => Number.isFinite(v) && v > 0 ? v : null;
+  return list.map(a => ({
+    id: a.activityId, name: text0(a.activityName), place: text0(a.locationName), start: text0(a.startTimeLocal), type: text0(a.activityType?.typeKey),
+    date: isDate(text0(a.startTimeLocal).slice(0, 10)) ? a.startTimeLocal.trim().slice(0, 10) : null, distance: num(a.distance), duration: num(a.duration), ascent: num(a.elevationGain),
+  })).filter(a => a.date);
+}
+
+/** Touren mit Messdaten und Standard-Tourenski, Alpintage nur mit Datum. */
+export function garminEntry(book, a, kind) {
+  if (kind === 'ALPIN') return newEntry({ date: a.date, kind, garminId: a.id });
+  return newEntry({
+    date: a.date, kind, garminId: a.id, skiId: tourSki(book)?.id ?? null, place: a.name || 'Skitour', region: a.place,
+    ascent: Math.round(a.ascent) || null, minutes: Math.round(a.duration / 60) || null, km: Math.round(a.distance / 10) / 100 || null,
+  });
+}
+
+/** Der Eintrag zu dieser Aktivität; von Hand eingetragene zählen, wenn Art und Datum passen. */
+export const entryFor = (book, a) => book.entries.find(e => e.garminId === a.id)
+  ?? book.entries.find(e => e.date === a.date && e.kind === autoKind(a) && (e.garminId === null || e.kind === 'ALPIN'));
+
+/**
+ * Übernimmt neue Aktivitäten der beiden automatischen Arten. Jede wird nur einmal angesehen, damit
+ * gelöschte Einträge beim nächsten Abgleich nicht wiederkommen. Vorhandene Einträge bleiben unverändert.
+ */
+export const importGarmin = (book, list) => [...list].sort((a, b) => a.start < b.start ? -1 : 1).reduce((b, a) => {
+  const kind = autoKind(a);
+  if (!kind || b.garminSeen.includes(a.id)) return b;
+  return { ...b, entries: entryFor(b, a) ? b.entries : [...b.entries, garminEntry(b, a, kind)], garminSeen: [...b.garminSeen, a.id] };
+}, book);

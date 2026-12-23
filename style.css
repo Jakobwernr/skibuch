@@ -185,6 +185,12 @@ input[type=date]::-webkit-date-and-time-value { text-align: center; }
 .switch:focus-visible { outline: 3px solid var(--primary); }
 .delete { padding: 17px; text-align: center; }
 
+a.pill { display: grid; place-items: center; text-decoration: none; }
+.steps, .setup[open] { display: grid; gap: 12px; }
+.setup summary { font-weight: 600; cursor: pointer; }
+.setup > * + * { margin-top: 12px; }
+.paste { background: var(--fill); border-radius: 18px; padding: 12px 14px; }
+
 /* Dialoge, Menü, Meldung */
 dialog { border: 0; padding: 0; color: var(--ink); background: var(--card); margin: auto; width: min(340px, calc(100vw - 32px)); max-height: calc(100% - 32px); border-radius: 34px; box-shadow: 0 20px 60px rgb(0 0 0 / .3); }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
