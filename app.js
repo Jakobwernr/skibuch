@@ -236,7 +236,7 @@ function hint() {
     'Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Öffne Skibuch danach über das neue Symbol und trage erst dort etwas ein, denn die App und Safari speichern getrennt.');
   if (!book.entries.length && !book.skis.length && !book.carries.length) return h('div', { class: 'hint' }, h('b', {}, 'So fängst du an'),
     'Lege im Tab Ski deine Ski an und trage dann mit + deine Skitage ein. Frühere Saisons gehen über das Menü oben rechts. Alles bleibt nur auf diesem Gerät.');
-  if (store.get('changed') && M.addDays(store.get('since') ?? M.today(), 30) <= M.today()) return h('div', { class: 'hint' }, h('b', {}, 'Zeit für ein Backup'),
+  if (store.get('changed') && M.addDays(store.get('since') ?? M.today(), 60) <= M.today()) return h('div', { class: 'hint' }, h('b', {}, 'Zeit für ein Backup'),
     'Deine Daten liegen nur auf diesem Gerät. Speichere ab und zu eine Kopie, zum Beispiel in iCloud oder Google Drive.',
     h('div', { class: 'row' }, pill('Backup exportieren', exportBackup), textButton('Später', () => { store.set('since', M.today()); render(); })));
 }
