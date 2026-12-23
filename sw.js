@@ -1,5 +1,5 @@
 // Legt die ganze App im Gerät ab, damit sie ohne Netz startet. VERSION setzt veroeffentlichen.sh.
-const VERSION = 'da39a3ee5e';
+const VERSION = '5c5cde22d3';
 const NAME = 'skibuch-' + VERSION;
 const FILES = ['./', 'style.css', 'app.js', 'model.js', 'scene.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable.png'];
 
