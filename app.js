@@ -661,9 +661,12 @@ function skiForm(el, old) {
 
 let garmin = { list: null, more: 0, error: '', paste: false }; // more: ab welcher Aktivität die nächste Seite beginnt
 
+const garminTours = () => store.get('garmin-tours', M.TOUR_DEFAULT);
+
 /** Startet den Kurzbefehl. Er bekommt nur Zeitraum und Seite, den Schlüssel kennt allein er. */
 function askGarmin(start = 0) {
-  const synced = store.get('garmin-synced');
+  // Nach geänderter Auswahl zählt wieder die ganze Saison, sonst fehlten ältere Touren der neuen Sportart.
+  const synced = store.get('garmin-synced-tours') === garminTours().join() && store.get('garmin-synced');
   const since = synced ? M.addDays(synced, -14) : `${M.seasonOf(M.today())}-09-01`; // zwei Wochen Überlappung für spät übertragene Aktivitäten
   store.set('garmin-waiting', { start });
   garmin = { ...garmin, error: '', paste: false };
@@ -682,14 +685,22 @@ function takeGarmin(text) {
   let list;
   try { list = M.parseGarmin(text); } catch (e) { garmin.error = e.message; return render(); }
   garmin = { list: start ? [...garmin.list ?? [], ...list] : list, more: list.length === M.GARMIN_PAGE ? start + M.GARMIN_PAGE : 0, error: '', paste: false };
-  const next = M.importGarmin(book, list), added = next.entries.length - book.entries.length;
+  const next = M.importGarmin(book, list, garminTours()), added = next.entries.length - book.entries.length;
   // Rückgängig entfernt die Einträge, merkt sich die Aktivitäten aber, sonst kämen sie beim nächsten Abgleich wieder.
   if (next !== book && !update(next, added ? `${added === 1 ? '1 Eintrag' : `${added} Einträge`} von Garmin` : null, { ...book, garminSeen: next.garminSeen })) return;
   if (!added) toast('Nichts Neues bei Garmin');
   store.set('garmin-waiting', null);
   // Erst wenn alles da ist, darf der nächste Abgleich später beginnen.
-  if (!garmin.more) store.set('garmin-synced', M.today());
+  if (!garmin.more) { store.set('garmin-synced', M.today()); store.set('garmin-synced-tours', garminTours().join()); }
   navigator.clipboard?.writeText('').catch(() => {});
+  render();
+}
+
+function toggleTour(type) {
+  const old = garminTours();
+  store.set('garmin-tours', Object.keys(M.TOUR_TYPES).filter(t => old.includes(t) !== (t === type)));
+  store.set('garmin-waiting', null); // Geholtes galt für die alte Auswahl
+  garmin = { list: null, more: 0, error: '', paste: false };
   render();
 }
 
@@ -704,15 +715,18 @@ function garminPage(el) {
   sheet(el, 'Garmin', null,
     h('div', { class: 'card pad steps' },
       waiting ? [pill('Übernehmen', readGarmin), muted('Der Kurzbefehl holt deine Aktivitäten. Komm danach hierher zurück, tippe auf „Übernehmen“ und dann auf „Einsetzen“.'), textButton('Noch einmal holen', () => askGarmin(waiting.start))]
-        : [pill('Von Garmin holen', () => askGarmin()), muted('Skilanglauf klassisch wird zur Tour, Ski zum Alpintag.' + (synced ? ` Zuletzt am ${full(synced)}.` : ''))],
+        : [pill('Von Garmin holen', () => askGarmin()), muted('Skitouren kommen mit Messdaten ins Skibuch, Ski als Alpintag.' + (synced ? ` Zuletzt am ${full(synced)}.` : ''))],
       garmin.error && h('p', { class: 'm err', role: 'alert' }, garmin.error),
       garmin.paste && h('textarea', { 'aria-label': 'Garmin-Daten einfügen', class: 'paste', rows: 2, placeholder: 'Hier lange drücken und einsetzen', oninput: e => takeGarmin(e.target.value) })),
     garmin.more > 0 && !waiting && pill('Ältere Aktivitäten holen', () => askGarmin(garmin.more)),
     setup,
+    card(h('div', { class: 'chips' }, 'Das zählt als Skitour', h('div', {}, Object.entries(M.TOUR_TYPES).map(([type, name]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(garminTours().includes(type)),
+      onclick: () => toggleTour(type) }, h('span', {}, name)))),
+      muted('Wähle, womit deine Uhr Skitouren aufzeichnet. Beim nächsten Abgleich wird die ganze Saison geprüft.'))),
     skis.length > 0 && card(h('div', { class: 'chips' }, 'Standard-Tourenski', h('div', {}, skis.map(s => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(s.id === book.tourSkiId),
       onclick: () => update({ ...book, tourSkiId: s.id === book.tourSkiId ? null : s.id }) }, h('span', tone(s.color), s.name)))))),
     garmin.list?.length > 0 && h('div', {}, h('h2', { class: 'section' }, 'Von Hand hinzufügen'), card(garmin.list.map(a => {
-      const known = !!M.entryFor(book, a);
+      const known = !!M.entryFor(book, a, garminTours());
       return h('button', { type: 'button', class: 'item', disabled: known, onclick: () => addGarmin(a) },
         h('div', { class: 'grow' }, a.name || M.garminLabel(a), muted(`${full(a.date)} · ${M.garminLabel(a)}`)), icon(known ? 'check' : 'add'), h('span', { class: 'sr' }, known ? 'Schon im Skibuch' : 'Hinzufügen'));
     }))));

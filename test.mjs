@@ -100,14 +100,25 @@ const activity = (activityId, day, typeKey, more) => ({ activityId, activityName
 const XC = 'cross_country_skiing_ws', SKI = 'resort_skiing_snowboarding_ws';
 const fromGarmin = list => M.parseGarmin('skibuch-garmin:' + JSON.stringify(list));
 
-test('Garmin: nur zwei Arten automatisch', () => {
-  const list = fromGarmin([activity(5, '2026-12-28', 'backcountry_skiing_snowboarding_ws'), activity(4, '2026-12-28', 'running'), activity(3, '2026-12-27', SKI), activity(2, '2026-12-27', SKI), activity(1, '2026-12-26', XC)]);
+test('Garmin: nur Skiarten automatisch', () => {
+  const list = fromGarmin([activity(5, '2026-12-28', 'skate_skiing_ws'), activity(4, '2026-12-28', 'running'), activity(3, '2026-12-27', SKI), activity(2, '2026-12-27', SKI), activity(1, '2026-12-26', XC)]);
   const b = M.importGarmin({ ...base, tourSkiId: 't' }, list), [t, a] = b.entries;
   eq(b.entries.map(e => e.kind), ['TOUR', 'ALPIN']);
   eq([t.skiId, t.place, t.region, t.ascent, t.minutes, t.km], ['t', 'Ötztal', 'Kleinwalsertal', 1060, 271, 10.5]);
   eq(a, M.newEntry({ id: a.id, date: '2026-12-27', garminId: a.garminId }));
   const bare = M.garminEntry(base, fromGarmin([activity(9, '2026-12-01', XC, { activityName: null, distance: null, duration: null, elevationGain: null, locationName: null })])[0], 'TOUR');
   eq([bare.place, bare.region, bare.ascent, bare.minutes, bare.km], ['Skitour', '', null, null, null]);
+});
+
+test('Garmin: Sportarten für Skitouren', () => {
+  const tours = ['backcountry_skiing_snowboarding_ws', 'backcountry_skiing', 'backcountry_snowboarding', 'splitboarding', 'ski_touring_ws'].map((t, i) => activity(i + 1, `2026-12-0${i + 1}`, t));
+  const list = fromGarmin([...tours, activity(8, '2026-12-08', XC), activity(9, '2026-12-09', 'skate_skiing_ws'), activity(10, '2026-12-10', 'hiking')]);
+  const days = (book, types) => M.importGarmin(book, list, types).entries.filter(e => e.kind === 'TOUR').length;
+  eq([days(M.EMPTY), days(M.EMPTY, ['backcountry_skiing']), days(M.EMPTY, ['skate_skiing']), days(M.EMPTY, [])], [6, 5, 1, 0]);
+  eq(M.garminLabel(list[0]), 'Skitour');
+  // Später dazugewählt: Nur das Fehlende kommt nach.
+  const first = M.importGarmin(M.EMPTY, list, ['cross_country_skiing']);
+  eq([first.entries.length, days(first)], [1, 6]);
 });
 
 test('Garmin: nichts doppelt', () => {

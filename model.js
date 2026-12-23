@@ -207,15 +207,18 @@ export function parse(text) {
 export const GARMIN_PAGE = 45; // mehr liefert Garmin nicht auf einmal
 const GARMIN_MARK = 'skibuch-garmin:';
 
-const garminType = a => (a.type ?? '').replace(/_ws$/, '');
-/** Nur diese zwei Arten kommen von selbst ins Skibuch: Skilanglauf klassisch als Tour, Ski als Alpintag. */
-export const autoKind = a => ({ cross_country_skiing: 'TOUR', resort_skiing_snowboarding: 'ALPIN', resort_skiing: 'ALPIN' })[garminType(a)] ?? null;
+/** Sportarten, die je nach Uhr und Gewohnheit eine Skitour sein können; welche zählen, wählt der Nutzer. */
+export const TOUR_TYPES = { backcountry_skiing: 'Skitour', cross_country_skiing: 'Skilanglauf klassisch', skate_skiing: 'Skilanglauf Skating' };
+export const TOUR_DEFAULT = ['backcountry_skiing', 'cross_country_skiing'];
+
+/** Garmin nennt Ski- und Splitboardtouren je nach Uhr verschieden, hier heißen sie alle gleich. */
+const garminType = a => (a.type ?? '').replace(/_ws$/, '').replace(/^(backcountry_(ski|snowboard)|ski_tour|splitboard).*/, 'backcountry_skiing');
+/** Von selbst kommen nur die gewählten Sportarten als Tour und Ski als Alpintag ins Skibuch. */
+export const autoKind = (a, tours = TOUR_DEFAULT) => tours.includes(garminType(a)) ? 'TOUR' : /^resort_(ski|snowboard)/.test(garminType(a)) ? 'ALPIN' : null;
 export function garminLabel(a) {
   const type = garminType(a);
-  return {
-    cross_country_skiing: 'Skilanglauf klassisch', skate_skiing: 'Skilanglauf Skating', resort_skiing_snowboarding: 'Ski', resort_skiing: 'Ski',
-    backcountry_skiing_snowboarding: 'Skitour', backcountry_skiing: 'Skitour', running: 'Laufen', cycling: 'Radfahren', hiking: 'Wandern', walking: 'Gehen',
-  }[type] ?? (type.charAt(0).toUpperCase() + type.slice(1).replaceAll('_', ' '));
+  return { ...TOUR_TYPES, resort_skiing_snowboarding: 'Ski', resort_skiing: 'Ski', running: 'Laufen', cycling: 'Radfahren', hiking: 'Wandern', walking: 'Gehen' }[type]
+    ?? (type.charAt(0).toUpperCase() + type.slice(1).replaceAll('_', ' '));
 }
 
 /** Liest, was der Kurzbefehl in die Zwischenablage gelegt hat; der Fehlertext ist für den Nutzer. */
@@ -248,15 +251,15 @@ export function garminEntry(book, a, kind) {
 }
 
 /** Der Eintrag zu dieser Aktivität; von Hand eingetragene zählen, wenn Art und Datum passen. */
-export const entryFor = (book, a) => book.entries.find(e => e.garminId === a.id)
-  ?? book.entries.find(e => e.date === a.date && e.kind === autoKind(a) && (e.garminId === null || e.kind === 'ALPIN'));
+export const entryFor = (book, a, tours) => book.entries.find(e => e.garminId === a.id)
+  ?? book.entries.find(e => e.date === a.date && e.kind === autoKind(a, tours) && (e.garminId === null || e.kind === 'ALPIN'));
 
 /**
- * Übernimmt neue Aktivitäten der beiden automatischen Arten. Jede wird nur einmal angesehen, damit
+ * Übernimmt neue Aktivitäten der automatischen Arten. Jede wird nur einmal angesehen, damit
  * gelöschte Einträge beim nächsten Abgleich nicht wiederkommen. Vorhandene Einträge bleiben unverändert.
  */
-export const importGarmin = (book, list) => [...list].sort((a, b) => a.start < b.start ? -1 : 1).reduce((b, a) => {
-  const kind = autoKind(a);
+export const importGarmin = (book, list, tours) => [...list].sort((a, b) => a.start < b.start ? -1 : 1).reduce((b, a) => {
+  const kind = autoKind(a, tours);
   if (!kind || b.garminSeen.includes(a.id)) return b;
-  return { ...b, entries: entryFor(b, a) ? b.entries : [...b.entries, garminEntry(b, a, kind)], garminSeen: [...b.garminSeen, a.id] };
+  return { ...b, entries: entryFor(b, a, tours) ? b.entries : [...b.entries, garminEntry(b, a, kind)], garminSeen: [...b.garminSeen, a.id] };
 }, book);
